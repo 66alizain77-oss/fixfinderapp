@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FixFinder</title><link rel="icon" href="assets/logo.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,800&display=swap">
+<style>
+:root{color-scheme:light;--bg:#e9f0fb;--grid:#d3e0f5;--card:#fff;--ink:#102452;--line:#102452;--blue:#1d4ed8;--tape:#ffc928;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0a1a3f;--grid:#15295a;--card:#10234f;--ink:#eaf1ff;--line:#7597dc}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0a1a3f;--grid:#15295a;--card:#10234f;--ink:#eaf1ff;--line:#7597dc}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);font:16px/1.55 'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg) linear-gradient(var(--grid) 1px,transparent 1px) 0 0/24px 24px;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:24px 24px}
+header{max-width:760px;margin:auto;padding:28px 14px 6px}header b{display:block;font-size:clamp(2.6rem,12vw,4.2rem)!important;font-weight:800;line-height:1;letter-spacing:-.04em}header div{display:inline-block;background:var(--tape);color:#102452;padding:3px 12px;transform:rotate(-1deg);margin-top:8px}
+main{max-width:760px;margin:auto;padding:14px}
+button,.b,textarea{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:6px;padding:9px 14px;cursor:pointer}
+button:active,.b:active{transform:translateY(2px)}:focus-visible,.b:focus-within{outline:3px solid var(--tape);outline-offset:2px}button:disabled{opacity:.5}
+.p{background:var(--tape);color:#102452;font-weight:800;box-shadow:3px 3px 0 var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}textarea{width:100%;cursor:text;border-width:3px;padding:14px}
+#cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}#cats button{text-align:left}
+.m{background:var(--card);border:2px solid var(--line);border-left:10px solid var(--tape);border-radius:6px;padding:12px 16px;margin:12px 8% 12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{background:var(--blue);color:#fff;border:2px solid var(--blue);margin:12px 0 12px 14%}
+details.m{margin-right:0;border-left-width:2px;white-space:normal}summary{cursor:pointer;font-weight:800}
+video,img{max-width:100%;border-radius:6px}[hidden]{display:none!important}
+</style></head><body>
+<header><b style="font-size:1.4rem">FixFinder</b><div>Describe it or show it. Let AI help you fix it.</div></header>
+<main>
+<details class="m"><summary>Chat history</summary><div id="hist"></div></details>
+<div class="row" id="cats"></div>
+<div id="log" aria-live="polite"></div>
+<div id="cam" hidden><video id="v" autoplay playsinline muted></video><div class="row"><button id="snap" class="p">Capture</button><button id="flip">Switch camera</button><button id="stop">Close camera</button></div></div>
+<div id="pre" hidden><img id="img" alt="Selected picture" style="max-height:160px"> <button id="rm">Remove</button></div>
+<p id="st" role="status"></p>
+<textarea id="t" rows="3" aria-label="Your problem" placeholder="My Wi-Fi keeps disconnecting…"></textarea>
+<div class="row"><button id="send" class="p">Send</button><button id="open">Open camera</button><label class="b">Take photo<input type="file" accept="image/*" capture="environment" hidden></label><label class="b">Upload image<input type="file" accept="image/*" hidden></label><button id="new">New chat</button></div>
+<p>AI can be wrong. For gas smell, smoke or sparks, move away and call emergency help.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let msgs=[],id=Date.now(),chats=[];try{const d=JSON.parse(localStorage.ff||'[]');chats=d[0]?.role?[{id:1,msgs:d}]:d}catch(e){}
+let blob=null,photo=null,stream=null,facing='environment';
+const ai=async(input,o)=>{const messages=input.map(m=>({role:m.role,text:m.content}));
+  if(o.images)messages.at(-1).image=await new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(f.result);f.readAsDataURL(o.images[0])});
+  let r,d;try{r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages})});d=await r.json()}catch(e){throw Error('Server not reachable. Run node server.js and open localhost:3000.')}
+  if(!r.ok)throw Error(d.error);o.onText({text:d.text});return d};
+const st=s=>$('st').textContent=s;
+const store=()=>{try{localStorage.ff=JSON.stringify(chats)}catch(e){}};
+const save=()=>{if(!msgs.length)return;chats=[{id,msgs},...chats.filter(c=>c.id!==id)].slice(0,30);store();hist()};
+function hist(){const h=$('hist');h.textContent=chats.length?'':'No saved chats yet.';chats.forEach(c=>{const row=document.createElement('div'),a=document.createElement('button'),x=document.createElement('button');row.className='row';a.textContent=c.msgs[0].content.slice(0,35);if(c.id===id)a.className='p';x.textContent='Delete';
+a.onclick=()=>{if($('send').disabled)return;id=c.id;msgs=[...c.msgs];photo=null;setPhoto(null);draw();hist();st('')};
+x.onclick=()=>{if($('send').disabled)return;chats=chats.filter(y=>y!==c);if(c.id===id){id=Date.now();msgs=[];photo=null;draw()}store();hist()};
+row.append(a,x);h.append(row)})}
+function bubble(m){const d=document.createElement('div');d.className='m'+(m.role==='user'?' me':'');d.textContent=m.content;$('log').append(d);return d}
+function draw(){$('log').textContent='';msgs.forEach(bubble)}
+function setPhoto(b){blob=b;$('pre').hidden=!b;if(b)$('img').src=URL.createObjectURL(b)}
+function shrink(el,w,h){const k=Math.min(1,1280/Math.max(w,h)),c=document.createElement('canvas');c.width=w*k;c.height=h*k;c.getContext('2d').drawImage(el,0,0,c.width,c.height);c.toBlob(setPhoto,'image/jpeg',.8)}
+document.querySelectorAll('input[type=file]').forEach(i=>i.onchange=()=>{const f=i.files[0];i.value='';if(!f)return;const im=new Image();im.onload=()=>shrink(im,im.width,im.height);im.onerror=()=>st('Image could not be read.');im.src=URL.createObjectURL(f)});
+function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=null;$('cam').hidden=true}
+async function openCam(){stopCam();try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing}});$('v').srcObject=stream;$('cam').hidden=false;st('Camera is on. The AI sees only the frame you capture.')}catch(e){st('Live camera is not available here. Use “Take photo”, or open this page in Chrome.')}}
+$('open').onclick=openCam;$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';openCam()};
+$('stop').onclick=()=>{stopCam();st('')};
+$('snap').onclick=()=>{const v=$('v');if(!v.videoWidth)return;shrink(v,v.videoWidth,v.videoHeight);stopCam();st('Frame captured. Press Send.')};
+$('rm').onclick=()=>setPhoto(null);
+$('send').onclick=async()=>{
+  const text=$('t').value.trim()||(blob?'What is the problem in this picture?':'');
+  if(!text)return;$('send').disabled=$('new').disabled=true;st('FixFinder is thinking…');
+  const sent=blob,pic=sent||photo,user={role:'user',content:text};
+  msgs.push(user);draw();const out=bubble({role:'assistant',content:'…'});$('t').value='';setPhoto(null);
+  const input=msgs.slice(-9).map(m=>({...m}));if(input[0].role!=='user')input.shift();
+    try{const r=await ai(input,{cache:false,onText:({text})=>out.textContent=text,...(pic?{images:[pic]}:{})});
+    msgs.push({role:'assistant',content:r.text});photo=pic;save();st('')}
+  catch(e){msgs.pop();$('t').value=text;setPhoto(sent);st(e.code==='rate_limited'?'Limit reached. Try again later.':'No answer received: '+e.message)}
+  draw();$('send').disabled=$('new').disabled=false;
+};
+$('new').onclick=()=>{id=Date.now();msgs=[];photo=null;setPhoto(null);draw();hist();st('')};
+['Laptop','Wi-Fi','Phone','Appliance','Plumbing','Electrical','Vehicle'].forEach(n=>{const b=document.createElement('button');b.textContent={Laptop:'💻',['Wi-Fi']:'📶',Phone:'📱',Appliance:'🧺',Plumbing:'🚰',Electrical:'💡',Vehicle:'🚗'}[n]+' '+n;b.onclick=()=>{$('t').value=n+' problem: ';$('t').focus()};$('cats').append(b)});
+draw();hist();
+</script></body></html>
